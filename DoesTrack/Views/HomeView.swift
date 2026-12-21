@@ -4,7 +4,9 @@ struct ModelHomeView: View {
     @EnvironmentObject private var store: DoseStore
     @AppStorage(HomeCardLayoutStore.storageKey) private var homeCardLayoutRaw = ""
     @AppStorage(ProfileStorage.nameKey) private var profileName = ""
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selectedDate = Date()
+    @State private var lastSeenDay = Date()
     @State private var showsProtocolEditor = false
     @State private var showsCalendar = false
     @State private var showsNotifications = false
@@ -13,9 +15,15 @@ struct ModelHomeView: View {
     @State private var selectedTemplate: ProtocolTemplate?
     @State private var loggingDose: ScheduledDose?
     @State private var pauseMedication: Medication?
-    @State private var showsUnscheduledLog = false
+    @State private var unscheduledLog: UnscheduledLog?
     @State private var editingLog: DoseLog?
     @State private var activeCardSheet: HomeCardSheet?
+
+    /// Holds the day the sheet was opened for, in case the day changes.
+    private struct UnscheduledLog: Identifiable {
+        let id = UUID()
+        let date: Date
+    }
 
     enum HomeCardSheet: String, Identifiable {
         case supplements
@@ -58,6 +66,12 @@ struct ModelHomeView: View {
             }
             .background(Color.appBackground.ignoresSafeArea())
             .navigationBarHidden(true)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { showTodayIfDayChanged() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+                showTodayIfDayChanged()
+            }
             .sensoryFeedback(.impact(weight: .light), trigger: store.hydrationOunces(on: Date()))
             .sheet(isPresented: $showsProtocolEditor) {
                 ProtocolEditorView()
@@ -91,8 +105,8 @@ struct ModelHomeView: View {
                 PauseMedicationSheet(medication: medication)
                     .environmentObject(store)
             }
-            .sheet(isPresented: $showsUnscheduledLog) {
-                LogDoseSheet(unscheduledOn: selectedDate)
+            .sheet(item: $unscheduledLog) { log in
+                LogDoseSheet(unscheduledOn: log.date)
                     .environmentObject(store)
             }
             .sheet(item: $editingLog) { log in
@@ -119,6 +133,13 @@ struct ModelHomeView: View {
                 .environmentObject(store)
             }
         }
+    }
+
+    /// Without this, an app left open overnight keeps showing yesterday.
+    private func showTodayIfDayChanged() {
+        guard !lastSeenDay.isSameDay(as: Date()) else { return }
+        lastSeenDay = Date()
+        selectedDate = Date()
     }
 
     private func handleCardTap(_ action: HomeCardID.TapAction) {
@@ -199,6 +220,7 @@ struct ModelHomeView: View {
                 }
             }
             .accessibilityLabel("Open notifications")
+            .accessibilityValue(store.notificationAttentionCount() > 0 ? "\(store.notificationAttentionCount()) need attention" : "")
         }
         .padding(.top, 20)
         .animation(.snappy, value: selectedDate.isSameDay(as: Date()))
@@ -251,7 +273,7 @@ struct ModelHomeView: View {
                     loggingDose = dose
                 } else {
                     selectedDate = Date()
-                    showsUnscheduledLog = true
+                    unscheduledLog = UnscheduledLog(date: selectedDate)
                 }
             }
         )
@@ -277,7 +299,7 @@ struct ModelHomeView: View {
             PausedMedicationsSection()
 
             Button {
-                showsUnscheduledLog = true
+                unscheduledLog = UnscheduledLog(date: selectedDate)
             } label: {
                 Label("Log unscheduled dose", systemImage: "plus.circle")
                     .font(.headline)
@@ -339,7 +361,7 @@ struct ModelHomeView: View {
     }
 
     private var unscheduledLogsForSelectedDate: [DoseLog] {
-        store.logs(on: selectedDate).filter { $0.scheduleID == nil }
+        store.looseLogs(on: selectedDate)
     }
 
     private var pinnedHomeCardsSection: some View {

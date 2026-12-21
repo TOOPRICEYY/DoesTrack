@@ -390,6 +390,12 @@ struct ProtocolEditorView: View {
                 .accessibilityLabel("Dose unit")
             }
 
+            if !draft.medications[index].hasValidDose {
+                Text("Enter a dose above 0.")
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
+            }
+
             Picker("Dose Amount Represents", selection: $draft.medications[index].doseRepresents) {
                 Text("Per dose").tag("Per dose")
                 Text("Weekly total").tag("Weekly total")
@@ -449,16 +455,18 @@ struct ProtocolEditorView: View {
 
             Toggle("Notifications enabled", isOn: $draft.medications[index].remindersEnabled)
 
-            Text("Injection sites can be configured after saving the protocol.")
-                .font(.subheadline)
-                .foregroundStyle(Color.appBlue)
-                .padding()
-                .background(Color.appBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            if draft.medications[index].route != Medication.oralRoute {
+                Text("You choose the injection site each time you log a dose.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.appBlue)
+                    .padding()
+                    .background(Color.appBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            }
         }
     }
 
     private func save() {
-        store.upsertProtocol(named: draft.name, medications: draft.makeMedications(), replacing: originalStackName)
+        store.upsertProtocol(named: draft.name, medications: draft.makeMedications(logs: store.logs), replacing: originalStackName)
         dismiss()
     }
 }
@@ -475,17 +483,33 @@ struct ProtocolDraft {
             medications = stack.medications.map(DraftMedication.init)
         } else if let template {
             name = template.name
-            medications = template.medications.map(DraftMedication.init)
+            medications = template.medications.map { DraftMedication(medication: Self.newCopy(of: $0)) }
         } else {
             name = ""
             medications = []
         }
     }
 
+    /// Templates are shared, so each use needs its own ids and start date.
+    private static func newCopy(of medication: Medication) -> Medication {
+        var copy = medication
+        copy.id = UUID()
+        copy.createdAt = Date()
+        copy.schedules = copy.schedules.map { schedule in
+            var updated = schedule
+            updated.id = UUID()
+            updated.startDate = Date()
+            return updated
+        }
+        return copy
+    }
+
     var canAdvance: Bool {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !medications.isEmpty &&
-        medications.allSatisfy { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        medications.allSatisfy { !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } &&
+        (step == 0 || medications.allSatisfy(\.hasValidDose)) &&
+        (step < 2 || medications.allSatisfy(\.hasValidCost))
     }
 
     mutating func addMedication() {
@@ -499,8 +523,8 @@ struct ProtocolDraft {
         searchText = ""
     }
 
-    func makeMedications() -> [Medication] {
-        medications.map { $0.makeMedication(protocolName: name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    func makeMedications(logs: [DoseLog] = []) -> [Medication] {
+        medications.map { $0.makeMedication(protocolName: name.trimmingCharacters(in: .whitespacesAndNewlines), logs: logs) }
     }
 }
 
@@ -577,6 +601,7 @@ struct DraftMedication: Identifiable {
     /// touch frequency preserves custom weekday selections (e.g. Mon/Wed/Fri).
     private var originalDays: Set<Weekday>?
     private var originalFrequency: String?
+    private var originalStartDate: Date?
 
     init(name: String) {
         self.id = UUID()
@@ -614,14 +639,11 @@ struct DraftMedication: Identifiable {
         self.existingMedication = medication
         self.name = medication.name
         self.displayName = medication.displayName ?? ""
-        self.doseText = medication.dose
+        self.doseText = NumberText.parse(medication.dose, locale: Locale(identifier: "en_US_POSIX")).map { NumberText.field($0) } ?? medication.dose
         self.unit = medication.unit.uppercased()
         self.doseRepresents = "Per dose"
         self.frequency = Self.frequency(for: medication)
-        let sortedSchedules = medication.schedules.sorted { lhs, rhs in
-            if lhs.hour == rhs.hour { return lhs.minute < rhs.minute }
-            return lhs.hour < rhs.hour
-        }
+        let sortedSchedules = Self.sortedCurrentSchedules(of: medication)
         let firstSchedule = sortedSchedules.first
         self.startDate = firstSchedule?.startDate ?? medication.createdAt
         self.time = Calendar.doseTrackCalendar.dateBySettingTime(
@@ -640,12 +662,29 @@ struct DraftMedication: Identifiable {
         self.route = medication.instructions.isEmpty ? "SubQ" : medication.instructions
         self.remindersEnabled = firstSchedule?.reminderEnabled ?? true
         self.tracksCost = medication.costPerDose != nil
-        self.costText = medication.costPerDose.map { $0.formatted(.number.precision(.fractionLength(0...2))) } ?? ""
+        self.costText = medication.costPerDose.map { NumberText.field($0) } ?? ""
         self.tracksInventory = medication.inventory.isTracked
         self.quantity = medication.inventory.currentQuantity
         self.lowQuantity = medication.inventory.lowQuantityThreshold
         self.originalDays = firstSchedule?.daysOfWeek
         self.originalFrequency = self.frequency
+        self.originalStartDate = self.startDate
+    }
+
+    private static func sortedCurrentSchedules(of medication: Medication) -> [DoseSchedule] {
+        medication.currentSchedules.sorted { ($0.hour, $0.minute) < ($1.hour, $1.minute) }
+    }
+
+    var hasValidDose: Bool {
+        (NumberText.parse(doseText) ?? 0) > 0
+    }
+
+    var hasValidCost: Bool {
+        !tracksCost || costText.isEmpty || (NumberText.parse(costText) ?? -1) >= 0
+    }
+
+    private var startDateChanged: Bool {
+        originalStartDate.map { !$0.isSameDay(as: startDate) } ?? true
     }
 
     var frequencyOptions: [String] {
@@ -663,17 +702,18 @@ struct DraftMedication: Identifiable {
         return options
     }
 
-    func makeMedication(protocolName: String) -> Medication {
+    func makeMedication(protocolName: String, logs: [DoseLog] = []) -> Medication {
         let components = Calendar.doseTrackCalendar.dateComponents([.hour, .minute], from: time)
         let days = daysForFrequency
-        let enteredAmount = Double(doseText) ?? 1
+        let enteredAmount = NumberText.parse(doseText) ?? existingMedication?.currentSchedules.first?.amount ?? 1
         let perDoseAmount = doseRepresents == "Weekly total"
             ? enteredAmount / estimatedDosesPerWeek
             : enteredAmount
-        let perDoseText = perDoseAmount.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
+        let perDoseText = NumberText.stored(perDoseAmount)
 
         let scheduleLabel = route == "Oral" ? "Dose" : "Injection"
-        let scheduleIDs = existingMedication?.schedules.map(\.id) ?? []
+        let running = existingMedication.map(Self.sortedCurrentSchedules) ?? []
+        let scheduleIDs = running.map(\.id)
         let intervalDays = frequency == Self.everyNDaysFrequency ? everyNDays : nil
         let firstSchedule = DoseSchedule(
             id: scheduleIDs.first ?? UUID(),
@@ -717,18 +757,86 @@ struct DraftMedication: Identifiable {
             notes: existingMedication?.notes ?? "",
             colorHex: existingMedication?.colorHex ?? (route == "Oral" ? "#34C759" : "#1687F3"),
             inventory: existingMedication?.inventory ?? .empty,
-            schedules: schedules,
+            schedules: keepingHistory(schedules, replacing: running, logs: logs),
             isActive: existingMedication?.isActive ?? true,
             pausedUntil: existingMedication?.pausedUntil,
-            costPerDose: tracksCost ? Double(costText) : nil,
+            pauses: existingMedication?.pauses,
+            costPerDose: tracksCost ? NumberText.parse(costText) : nil,
             createdAt: existingMedication?.createdAt ?? Date(),
             updatedAt: Date()
         )
     }
 
+    /// Changing which days doses fall on applies from today. The schedule up
+    /// to now is ended and kept, so past days stay as they were.
+    private func keepingHistory(_ fresh: [DoseSchedule], replacing running: [DoseSchedule], logs: [DoseLog]) -> [DoseSchedule] {
+        let runningIDs = Set(running.map(\.id))
+        let ended = (existingMedication?.schedules ?? []).filter { !runningIDs.contains($0.id) }
+        // The first day not already covered by an ended schedule.
+        let firstFreeDay = ended.compactMap(\.endDate).max()?.startOfDay.addingDays(1)
+
+        let today = Date().startOfDay
+        let sameDays = running.count == fresh.count && zip(running, fresh).allSatisfy {
+            $0.daysOfWeek == $1.daysOfWeek && ($0.intervalDays ?? 1) == ($1.intervalDays ?? 1)
+        }
+        // An earlier start date corrects the past; today or later is a change
+        // of plan that leaves the past alone.
+        let choseStart = startDateChanged && startDate.startOfDay >= today
+
+        guard choseStart || (!sameDays && !startDateChanged),
+              running.contains(where: { $0.startDate.startOfDay < today })
+        else {
+            var start = startDate.startOfDay
+            // An every-N-days schedule that hasn't begun may start a few days
+            // out only to keep its rhythm. Don't leave that gap behind.
+            if !startDateChanged, !sameDays, start > today, let interval = running.first?.intervalDays,
+               let firstFreeDay, start < max(today, firstFreeDay).addingDays(interval) {
+                start = max(today, firstFreeDay)
+            } else if let firstFreeDay, start < firstFreeDay {
+                start = firstFreeDay
+            }
+            guard start != startDate.startOfDay else { return ended + fresh }
+            return ended + fresh.map { Self.starting($0, on: start, countingFrom: startDate) }
+        }
+
+        // Never cut off a dose that is already logged today.
+        let loggedToday = logs.contains { log in
+            (log.scheduleID.map(runningIDs.contains) ?? false) && log.scheduledAt.isSameDay(as: today)
+        }
+        let cutoff = loggedToday ? today.addingDays(1) : today
+        let start = max(choseStart ? startDate.startOfDay : today, cutoff)
+
+        let closed = running
+            .filter { $0.startDate.startOfDay < cutoff }
+            .map { schedule in
+                var schedule = schedule
+                schedule.endDate = cutoff.addingDays(-1)
+                return schedule
+            }
+        let next = fresh.map { schedule in
+            var schedule = Self.starting(schedule, on: start, countingFrom: choseStart ? start : startDate)
+            schedule.id = UUID()
+            return schedule
+        }
+        return ended + closed + next
+    }
+
+    /// Moves the start, keeping an every-N-days rhythm counted from `anchor`.
+    private static func starting(_ schedule: DoseSchedule, on start: Date, countingFrom anchor: Date) -> DoseSchedule {
+        var schedule = schedule
+        schedule.startDate = start
+        if let interval = schedule.intervalDays, interval > 1 {
+            let elapsed = Calendar.doseTrackCalendar.dateComponents([.day], from: anchor.startOfDay, to: start).day ?? 0
+            if elapsed > 0 {
+                schedule.startDate = start.addingDays((interval - elapsed % interval) % interval)
+            }
+        }
+        return schedule
+    }
+
     private var daysForFrequency: Set<Weekday> {
-        // Frequency untouched during an edit: keep the exact original days.
-        if let originalDays, frequency == originalFrequency {
+        // Schedule untouched during an edit: keep the exact original days.
+        if let originalDays, frequency == originalFrequency, frequency != Self.customWeekdaysFrequency, !startDateChanged {
             return originalDays
         }
 
@@ -767,17 +875,14 @@ struct DraftMedication: Identifiable {
         case Self.twiceDailyFrequency:
             return 14
         case Self.everyNDaysFrequency:
-            return max(1, 7 / Double(max(2, everyNDays)))
+            return 7 / Double(max(2, everyNDays))
         default:
             return Double(max(1, daysForFrequency.count))
         }
     }
 
     private static func frequency(for medication: Medication) -> String {
-        let schedules = medication.schedules.sorted { lhs, rhs in
-            if lhs.hour == rhs.hour { return lhs.minute < rhs.minute }
-            return lhs.hour < rhs.hour
-        }
+        let schedules = sortedCurrentSchedules(of: medication)
         guard let first = schedules.first else { return Self.twiceWeeklyFrequency }
 
         if schedules.count == 2,

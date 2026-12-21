@@ -16,6 +16,7 @@ DoesTrack is a SwiftUI iPhone, iPad, and Mac protocol and medication tracker bui
 - Lab results with reference ranges, out-of-range detection, and a biomarker trend chart.
 - Tap-to-log hydration card with a daily goal, per-protocol on/off cycling with live phase, and a reconstitution planner (concentration, U-100 syringe draw, doses per vial).
 - Pulse chat as a persistent on-device thread (excluded from GitHub backups) plus a Fortnightly Review of adherence, doses, check-ins, body metrics, labs, and rule-based recommendations.
+- Oral doses are logged without a method or injection site and stay out of site rotation.
 - Manual dose logging with structured method, injection site, pain, and site-reaction fields; site pickers show real last-used dates and can auto-pick the least recently used site.
 - Adherence insights, seven-day chart, streaks, refill warnings, Pulse detail sheets, and local protocol chat summaries.
 - Pharmacokinetic modelling in Pulse for supported protocol medications, with relative exposure curves (logged amounts take precedence over nominal doses) and citations for bundled default parameters.

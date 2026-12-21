@@ -82,7 +82,7 @@ struct HomeScheduledDoseSection: View {
                                                 .foregroundStyle(.primary)
                                                 .lineLimit(1)
                                                 .minimumScaleFactor(0.72)
-                                            Text("\(log.amount.formatted(.number.precision(.fractionLength(0...2)))) \(store.medication(for: log.medicationID)?.unit.uppercased() ?? "")")
+                                            Text("\(log.amount.formatted(.number.precision(.fractionLength(0...4)))) \(store.medication(for: log.medicationID)?.unit.uppercased() ?? "")")
                                                 .font(.headline)
                                                 .foregroundStyle(.secondary)
                                         }
@@ -259,7 +259,7 @@ struct CalendarScheduledDoseRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: dose.medication.instructions.localizedCaseInsensitiveContains("oral") ? "pills.fill" : "cross.case.fill")
+            Image(systemName: dose.medication.isOral ? "pills.fill" : "cross.case.fill")
                 .foregroundStyle(iconColor)
                 .font(.title3)
                 .frame(width: 32)
@@ -466,6 +466,9 @@ struct LogDoseSheet: View {
     /// Whether the amount field is the active quantity (mg/IU/…) or the
     /// constituted volume in mL. mL entry needs a batch concentration.
     @State private var entersVolume = false
+    /// The exact dose behind a converted mL figure, used until it is edited,
+    /// so rounding the volume doesn't change the dose.
+    @State private var convertedEntry: (text: String, active: Double)?
     /// Unscheduled dose on an interval-style schedule: re-anchor the regimen
     /// so forthcoming doses continue after this dose.
     @State private var shiftsFutureDoses = false
@@ -480,8 +483,9 @@ struct LogDoseSheet: View {
         _selectedMedicationID = State(initialValue: scheduledDose.medication.id)
         _amountText = State(initialValue: DoseLoggingFormatter.amount(scheduledDose.schedule.amount))
         _unit = State(initialValue: scheduledDose.medication.unit.uppercased())
-        _method = State(initialValue: scheduledDose.medication.instructions.localizedCaseInsensitiveContains("IM") ? "IM" : "SubQ")
-        _loggedTime = State(initialValue: Date())
+        _method = State(initialValue: scheduledDose.medication.defaultLogMethod)
+        // A past day's dose belongs to that day, not to now.
+        _loggedTime = State(initialValue: scheduledDose.scheduledAt.startOfDay < Date().startOfDay ? scheduledDose.scheduledAt : Date())
 
         if let log = scheduledDose.log {
             prefill(from: log)
@@ -493,7 +497,7 @@ struct LogDoseSheet: View {
         _selectedMedicationID = State(initialValue: log.medicationID)
         _amountText = State(initialValue: DoseLoggingFormatter.amount(log.amount))
         _unit = State(initialValue: "")
-        _method = State(initialValue: log.method ?? "SubQ")
+        _method = State(initialValue: log.method ?? "")
         _loggedTime = State(initialValue: log.takenAt ?? log.scheduledAt)
         prefill(from: log)
     }
@@ -554,12 +558,29 @@ struct LogDoseSheet: View {
         existingLog != nil
     }
 
+    /// True for a new entry, and for one that was skipped or missed: neither
+    /// has a site or batch yet, so both get the usual suggestions.
+    private var startsFresh: Bool {
+        existingLog.map { !$0.status.deductsInventory } ?? true
+    }
+
     private var targetDate: Date {
         switch target {
         case .scheduled(let dose): return dose.scheduledAt
         case .unscheduled(let date): return date
         case .editLog(let log): return log.takenAt ?? log.scheduledAt
         }
+    }
+
+    private var isInjection: Bool {
+        method != Medication.oralRoute
+    }
+
+    /// Oral medications have nothing to choose, except when correcting an
+    /// entry that was saved as an injection.
+    private var showsMethodPicker: Bool {
+        guard medication?.isOral == true else { return true }
+        return existingLog?.method.map { $0 != Medication.oralRoute } ?? false
     }
 
     private var medication: Medication? {
@@ -590,8 +611,12 @@ struct LogDoseSheet: View {
                 if showsRegimenShiftOption {
                     regimenShiftCard
                 }
-                methodCard
-                injectionSiteCard
+                if showsMethodPicker {
+                    methodCard
+                }
+                if isInjection {
+                    injectionSiteCard
+                }
 
                 if showsAdvanced {
                     advancedCard
@@ -668,17 +693,18 @@ struct LogDoseSheet: View {
             }
         }
         .onAppear {
-            if !isEditingExisting, let suggested = store.suggestedInjectionSite(from: siteOptions) {
+            if startsFresh, let suggested = store.suggestedInjectionSite(from: siteOptions) {
                 injectionSite = suggested
             }
             if selectedMedicationID == nil {
                 selectedMedicationID = selectableMedications.first?.id
                 if let medication { seed(from: medication) }
-            } else if !isEditingExisting, selectedBatchID == nil, let medication {
+            } else if startsFresh, selectedBatchID == nil, let medication {
                 selectedBatchID = store.defaultBatch(for: medication.id)?.id
             }
-            if unit.isEmpty, let medication {
-                unit = medication.unit.uppercased()
+            if let medication {
+                if unit.isEmpty { unit = medication.unit.uppercased() }
+                if method.isEmpty { method = medication.defaultLogMethod }
             }
         }
         .onChange(of: selectedMedicationID) { _, newValue in
@@ -692,7 +718,7 @@ struct LogDoseSheet: View {
             if let medication {
                 WastedDoseSheet(
                     medication: medication,
-                    standardAmount: resolvedActiveAmount ?? medication.schedules.first?.amount ?? 1,
+                    standardAmount: resolvedActiveAmount ?? medication.currentSchedules.first?.amount ?? 1,
                     unit: medication.unit.uppercased()
                 ) { amount in
                     recordWastedDose(amount: amount)
@@ -785,8 +811,9 @@ struct LogDoseSheet: View {
 
     /// The dose in active units, whichever way it was entered.
     private var resolvedActiveAmount: Double? {
-        guard let value = Double(amountText), value > 0 else { return nil }
+        guard let value = NumberText.parse(amountText), value > 0 else { return nil }
         if entersVolume, let batchConcentration, batchConcentration > 0 {
+            if let convertedEntry, convertedEntry.text == amountText { return convertedEntry.active }
             return value * batchConcentration
         }
         return value
@@ -794,10 +821,23 @@ struct LogDoseSheet: View {
 
     /// The constituted volume, when it is known.
     private var resolvedVolumeMl: Double? {
-        guard let value = Double(amountText), value > 0 else { return nil }
+        guard let value = NumberText.parse(amountText), value > 0 else { return nil }
         if entersVolume { return value }
         guard let batchConcentration, batchConcentration > 0 else { return nil }
         return value / batchConcentration
+    }
+
+    /// Changes the batch or entry unit while keeping the active dose the same.
+    private func changeEntry(batchID: UUID?, volume: Bool) {
+        let active = resolvedActiveAmount
+        let wasVolume = entersVolume
+        selectedBatchID = batchID
+        let concentration = batchConcentration ?? 0
+        entersVolume = volume && concentration > 0
+
+        guard let active, wasVolume || entersVolume else { return }
+        amountText = NumberText.field(entersVolume ? active / concentration : active)
+        convertedEntry = entersVolume ? (amountText, active) : nil
     }
 
     private var showsRegimenShiftOption: Bool {
@@ -842,10 +882,10 @@ struct LogDoseSheet: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Menu {
-                    Button("No batch") { selectedBatchID = nil }
+                    Button("No batch") { changeEntry(batchID: nil, volume: entersVolume) }
                     ForEach(availableBatches) { batch in
                         Button {
-                            selectedBatchID = batch.id
+                            changeEntry(batchID: batch.id, volume: entersVolume)
                         } label: {
                             Text("\(batch.displayName) — \(batch.remainingQuantity.formatted(.number.precision(.fractionLength(0...1)))) \(medicationUnitLabel) left")
                         }
@@ -877,7 +917,7 @@ struct LogDoseSheet: View {
                 }
 
                 if batch.concentrationPerMl != nil {
-                    Picker("Log as", selection: $entersVolume) {
+                    Picker("Log as", selection: Binding(get: { entersVolume }, set: { changeEntry(batchID: selectedBatchID, volume: $0) })) {
                         Text(medicationUnitLabel.uppercased()).tag(false)
                         Text("ML").tag(true)
                     }
@@ -885,7 +925,7 @@ struct LogDoseSheet: View {
 
                     if let active = resolvedActiveAmount, let volume = resolvedVolumeMl {
                         Text(entersVolume
-                             ? "= \(active.formatted(.number.precision(.fractionLength(0...2)))) \(medicationUnitLabel) active"
+                             ? "= \(active.formatted(.number.precision(.fractionLength(0...4)))) \(medicationUnitLabel) active"
                              : "= \(volume.formatted(.number.precision(.fractionLength(0...3)))) mL constituted")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(doseLoggingBlue)
@@ -908,7 +948,7 @@ struct LogDoseSheet: View {
                     .multilineTextAlignment(.center)
                     .font(.largeTitle.bold())
                     .foregroundStyle(doseLoggingBlue)
-                    .frame(width: 96, height: 76)
+                    .frame(width: 130, height: 76)
                     .background(doseLoggingBlue.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     .accessibilityLabel("Dose amount")
 
@@ -929,6 +969,9 @@ struct LogDoseSheet: View {
             Picker("Method", selection: $method) {
                 Text("SubQ").tag("SubQ")
                 Text("IM").tag("IM")
+                if medication?.isOral == true || !isInjection {
+                    Text("Oral").tag(Medication.oralRoute)
+                }
             }
             .pickerStyle(.segmented)
             .frame(width: 210)
@@ -1018,33 +1061,35 @@ struct LogDoseSheet: View {
                     }
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                Label("Pain Level: \(Int(painLevel))/10", systemImage: "bandage.fill")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Slider(value: $painLevel, in: 0...10, step: 1)
-                    .tint(.orange)
-            }
+            if isInjection {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Pain Level: \(Int(painLevel))/10", systemImage: "bandage.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $painLevel, in: 0...10, step: 1)
+                        .tint(.orange)
+                }
 
-            VStack(alignment: .leading, spacing: 14) {
-                Label("Site Reaction", systemImage: "exclamationmark.triangle")
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                FlowLayout(spacing: 10) {
-                    ForEach(reactionOptions, id: \.self) { reaction in
-                        Button {
-                            siteReaction = reaction
-                        } label: {
-                            Text(reaction)
-                                .font(.headline)
-                                .foregroundStyle(siteReaction == reaction ? .red : .secondary)
-                                .padding(.horizontal, 18)
-                                .padding(.vertical, 12)
-                                .background(siteReaction == reaction ? Color.red.opacity(0.10) : Color.appSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(siteReaction == reaction ? Color.red.opacity(0.42) : Color.primary.opacity(0.18), lineWidth: 1.5)
-                                }
+                VStack(alignment: .leading, spacing: 14) {
+                    Label("Site Reaction", systemImage: "exclamationmark.triangle")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    FlowLayout(spacing: 10) {
+                        ForEach(reactionOptions, id: \.self) { reaction in
+                            Button {
+                                siteReaction = reaction
+                            } label: {
+                                Text(reaction)
+                                    .font(.headline)
+                                    .foregroundStyle(siteReaction == reaction ? .red : .secondary)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 12)
+                                    .background(siteReaction == reaction ? Color.red.opacity(0.10) : Color.appSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .stroke(siteReaction == reaction ? Color.red.opacity(0.42) : Color.primary.opacity(0.18), lineWidth: 1.5)
+                                    }
+                            }
                         }
                     }
                 }
@@ -1089,9 +1134,9 @@ struct LogDoseSheet: View {
     // MARK: Saving
 
     private func seed(from medication: Medication) {
-        amountText = DoseLoggingFormatter.amount(medication.schedules.first?.amount ?? Double(medication.dose) ?? 1)
+        amountText = DoseLoggingFormatter.amount(medication.currentSchedules.first?.amount ?? NumberText.parse(medication.dose) ?? 1)
         unit = medication.unit.uppercased()
-        method = medication.instructions.localizedCaseInsensitiveContains("IM") ? "IM" : "SubQ"
+        method = medication.defaultLogMethod
         selectedBatchID = store.defaultBatch(for: medication.id)?.id
         entersVolume = false
         shiftsFutureDoses = false
@@ -1120,9 +1165,9 @@ struct LogDoseSheet: View {
                 takenAt: loggedTime,
                 notes: notes.trimmingCharacters(in: .whitespacesAndNewlines),
                 method: method,
-                site: injectionSite,
-                painLevel: showsAdvanced ? Int(painLevel) : nil,
-                siteReaction: showsAdvanced && siteReaction != "None" ? siteReaction : nil,
+                site: isInjection ? injectionSite : nil,
+                painLevel: showsAdvanced && isInjection ? Int(painLevel) : nil,
+                siteReaction: showsAdvanced && isInjection && siteReaction != "None" ? siteReaction : nil,
                 skipReason: skipReason,
                 batchID: selectedBatchID,
                 volumeMl: resolvedVolumeMl
@@ -1136,9 +1181,9 @@ struct LogDoseSheet: View {
                 scheduledAt: effectiveLoggedAt,
                 takenAt: effectiveLoggedAt,
                 method: method,
-                site: injectionSite,
-                painLevel: showsAdvanced ? Int(painLevel) : nil,
-                siteReaction: showsAdvanced && siteReaction != "None" ? siteReaction : nil,
+                site: isInjection ? injectionSite : nil,
+                painLevel: showsAdvanced && isInjection ? Int(painLevel) : nil,
+                siteReaction: showsAdvanced && isInjection && siteReaction != "None" ? siteReaction : nil,
                 batchID: selectedBatchID,
                 volumeMl: resolvedVolumeMl,
                 fulfillsOpenSchedule: !shiftsFutureDoses
@@ -1150,12 +1195,19 @@ struct LogDoseSheet: View {
             guard let amount = resolvedActiveAmount else { return }
             var updated = original
             updated.amount = amount
-            updated.takenAt = original.takenAt == nil ? nil : effectiveLoggedAt
+            if startsFresh {
+                // A skipped dose being recorded as taken after all.
+                updated.status = .taken
+                updated.skipReason = nil
+                updated.takenAt = effectiveLoggedAt
+            } else {
+                updated.takenAt = original.takenAt == nil ? nil : effectiveLoggedAt
+            }
             updated.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
             updated.method = method
-            updated.site = injectionSite
-            updated.painLevel = showsAdvanced ? Int(painLevel) : nil
-            updated.siteReaction = showsAdvanced && siteReaction != "None" ? siteReaction : nil
+            updated.site = isInjection ? injectionSite : nil
+            updated.painLevel = showsAdvanced && isInjection ? Int(painLevel) : nil
+            updated.siteReaction = showsAdvanced && isInjection && siteReaction != "None" ? siteReaction : nil
             updated.batchID = selectedBatchID
             updated.volumeMl = resolvedVolumeMl
             store.updateLog(updated)
@@ -1361,7 +1413,7 @@ private struct WastedDoseSheet: View {
     }
 
     private var parsedAmount: Double {
-        Double(amountText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        NumberText.parse(amountText) ?? 0
     }
 }
 
@@ -1506,7 +1558,7 @@ private struct FlowLayout<Content: View>: View {
 
 private struct DoseLoggingFormatter {
     static func amount(_ value: Double) -> String {
-        value.formatted(.number.precision(.fractionLength(value.rounded() == value ? 0 : 1)))
+        NumberText.field(value)
     }
 }
 

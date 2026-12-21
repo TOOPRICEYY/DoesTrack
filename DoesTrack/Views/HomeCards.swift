@@ -213,8 +213,7 @@ extension HomeCardID {
             return medication.name
         case .todayShots:
             let shots = store.scheduledDoses(on: Date()).filter {
-                $0.medication.instructions.localizedCaseInsensitiveContains("SubQ") ||
-                $0.medication.instructions.localizedCaseInsensitiveContains("IM")
+                !$0.medication.isOral
             }
             let taken = shots.filter { $0.log?.status == .taken }.count
             return "\(taken) / \(shots.count)"
@@ -237,7 +236,8 @@ extension HomeCardID {
         case .protocols:
             return "\(store.protocolStacks(includeInactive: false).count)"
         case .cycle:
-            guard let cycle = store.featuredCycle, let phase = cycle.phase(on: Date()) else { return "-" }
+            guard let cycle = store.featuredCycle else { return "-" }
+            guard let phase = cycle.phase(on: Date()) else { return "Upcoming" }
             return phase.isOn ? "ON" : "OFF"
         case .weightTrend:
             return store.healthMetrics.weightTrendText
@@ -317,10 +317,13 @@ extension HomeCardID {
         case .protocols:
             return "\(store.medications.filter(\.isActive).count) active medications"
         case .cycle:
-            guard let cycle = store.featuredCycle, let phase = cycle.phase(on: Date()) else {
+            guard let cycle = store.featuredCycle else {
                 return "No cycling configured · tap to set up"
             }
-            return "week \(phase.weekInPhase) of \(phase.phaseLengthWeeks) · \(cycle.stackName)"
+            guard let phase = cycle.phase(on: Date()) else {
+                return "starts \(cycle.startDate.formatted(date: .abbreviated, time: .omitted)) · \(cycle.stackName)"
+            }
+            return "\(phase.weekText) · \(cycle.stackName)"
         case .weightTrend:
             return store.healthMetrics.weightTrendSubtitleText
         case .latestWeight:
@@ -495,6 +498,21 @@ struct HomeCardsGrid: View {
     }
 
     @ViewBuilder
+    private var hydrationMenu: some View {
+        Button("Remove \(Int(DoseStore.hydrationSipOunces)) oz", systemImage: "minus") {
+            store.addHydration(-DoseStore.hydrationSipOunces)
+        }
+        Button("Reset Today", systemImage: "arrow.counterclockwise") {
+            store.resetHydration()
+        }
+        Menu("Daily Goal", systemImage: "target") {
+            ForEach([64.0, 80, 100, 128], id: \.self) { ounces in
+                Button("\(Int(ounces)) oz") { store.setHydrationGoal(ounces) }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func card(for config: HomeCardConfig) -> some View {
         let action = config.card.tapAction
         let content = HomeMetricCard(
@@ -518,6 +536,10 @@ struct HomeCardsGrid: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(config.card.title)
+            .accessibilityValue("\(config.card.value(in: store)), \(config.card.subtitle(in: store))")
+            .contextMenu {
+                if config.card == .hydration { hydrationMenu }
+            }
         }
     }
 }

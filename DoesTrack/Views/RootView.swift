@@ -75,6 +75,14 @@ struct RootView: View {
                 showsOnboarding = false
             }
         }
+        .alert("Couldn't Read Your Data", isPresented: Binding(
+            get: { store.loadFailure != nil },
+            set: { if !$0 { store.loadFailure = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(store.loadFailure ?? "")
+        }
         // A logged dose gets a success tap wherever it was logged from.
         .sensoryFeedback(trigger: takenDoseCount) { old, new in
             new > old ? .success : nil

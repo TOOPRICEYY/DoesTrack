@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		0043971071212DEF54325862 /* NotificationPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = A51216960A45B657719F80C0 /* NotificationPreferences.swift */; };
 		014CBBF9228D50819E647998 /* DoseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92C3F94EBD8D00A0441187B6 /* DoseStore.swift */; };
+		05913BF555B0D5763E571274 /* NumberText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB51B1DE1557DEE81C1CFACC /* NumberText.swift */; };
 		0919BF63201C820BDA9C06E9 /* DoseStore+Wellness.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71E63C46CD864B15945FE9A6 /* DoseStore+Wellness.swift */; };
 		0A8A82FFB90248B0845A0BCC /* SyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 369B5501D6194542E7442991 /* SyncView.swift */; };
 		108492539B86B2CC54924304 /* StacksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 117BFB435073C3453DF69B78 /* StacksView.swift */; };
@@ -21,6 +22,7 @@
 		5DFB5D1C62E870304F0E8F44 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C9893B5CF4E3DA6FCB3C568 /* HomeView.swift */; };
 		641CCF8FD7B5F114082CBF4E /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE72013EBDCEB81696D3A017 /* Components.swift */; };
 		66CDA3A724E5F6D9F12641F0 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5DA405C8FCA20E3F0365A179 /* PrivacyInfo.xcprivacy */; };
+		66F77DB58AF0D03A00020C29 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4823B11408D2C630245CFABC /* OnboardingView.swift */; };
 		69209947A1991EB0DE4ABB29 /* PKModelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E26912DE26FD207B2F9A6973 /* PKModelView.swift */; };
 		6AFC0F8771649092B5B2C7EF /* PulseHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7F12B58ADA5EBF6B20AB287 /* PulseHomeView.swift */; };
 		6CD6F7506263E93BF2A7C5CE /* BatchViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB9D93FA37FDE11D0CEBB2BE /* BatchViews.swift */; };
@@ -35,7 +37,6 @@
 		9C6328AFB3E8A64DB3DA8269 /* TrackerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7AA7EAF18D46B2B43D3CE69C /* TrackerView.swift */; };
 		9F855490ED5CDE1D7EA06089 /* MedicationDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58CA01B5E49514D63FB1EE30 /* MedicationDetailView.swift */; };
 		AC092A6C8536038197223778 /* SharedUI.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0335AE67168208396E409198 /* SharedUI.swift */; };
-		AC092A6C8536038197223779 /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0335AE67168208396E409199 /* OnboardingView.swift */; };
 		B225CBE5E7DFBF37DB8742CC /* ProtocolEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 424224BB03962B1EB70361E8 /* ProtocolEditorView.swift */; };
 		B528E8B62F60003F119D094A /* DoseModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E6147D7C5F385628D82A86 /* DoseModels.swift */; };
 		B62A88FD931B897019E5EFD3 /* WellnessModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BD4139226271BF7BC80E6F1 /* WellnessModels.swift */; };
@@ -63,7 +64,6 @@
 /* Begin PBXFileReference section */
 		00B201DF8E4288953E9AEDAF /* ICloudSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ICloudSyncClient.swift; sourceTree = "<group>"; };
 		0335AE67168208396E409198 /* SharedUI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedUI.swift; sourceTree = "<group>"; };
-		0335AE67168208396E409199 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		09DDB6ADBEC3670037E4A16A /* DoesTrack.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = DoesTrack.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		117BFB435073C3453DF69B78 /* StacksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StacksView.swift; sourceTree = "<group>"; };
 		18AB602512B6E65DB564D040 /* Date+DoesTrack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Date+DoesTrack.swift"; sourceTree = "<group>"; };
@@ -73,6 +73,7 @@
 		3BD4139226271BF7BC80E6F1 /* WellnessModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WellnessModels.swift; sourceTree = "<group>"; };
 		424224BB03962B1EB70361E8 /* ProtocolEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtocolEditorView.swift; sourceTree = "<group>"; };
 		460769FBEC8B4BD070AB688C /* NotificationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationScheduler.swift; sourceTree = "<group>"; };
+		4823B11408D2C630245CFABC /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
 		52F2FA1DBCDCD91B5E641D11 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		58CA01B5E49514D63FB1EE30 /* MedicationDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MedicationDetailView.swift; sourceTree = "<group>"; };
 		5BD76B45558A1BD4C1AE44A3 /* PulseChatViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PulseChatViews.swift; sourceTree = "<group>"; };
@@ -98,6 +99,7 @@
 		D8E676A04FBD49F726D5BD16 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		D9EB3EA3D4B39912F4967CBE /* PKModeling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKModeling.swift; sourceTree = "<group>"; };
 		DA578766BB396E7E45151025 /* GitHubSyncClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubSyncClient.swift; sourceTree = "<group>"; };
+		DB51B1DE1557DEE81C1CFACC /* NumberText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NumberText.swift; sourceTree = "<group>"; };
 		DD910E8225F362B55542BD7D /* NotificationResponder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationResponder.swift; sourceTree = "<group>"; };
 		DE2DA9ED84695F7605E27916 /* DoseStore+ICloudSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DoseStore+ICloudSync.swift"; sourceTree = "<group>"; };
 		DE72013EBDCEB81696D3A017 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
@@ -131,6 +133,7 @@
 				5C9893B5CF4E3DA6FCB3C568 /* HomeView.swift */,
 				58CA01B5E49514D63FB1EE30 /* MedicationDetailView.swift */,
 				60BA196B893FAB09A97B3CB4 /* NotificationsView.swift */,
+				4823B11408D2C630245CFABC /* OnboardingView.swift */,
 				E26912DE26FD207B2F9A6973 /* PKModelView.swift */,
 				52F2FA1DBCDCD91B5E641D11 /* ProfileView.swift */,
 				424224BB03962B1EB70361E8 /* ProtocolEditorView.swift */,
@@ -139,7 +142,6 @@
 				F046AF1B279362DA5A16E70A /* PulseSupportViews.swift */,
 				8261868164F505BC52FE212B /* RootView.swift */,
 				D4FDDE3B16D148360EF69386 /* SettingsSupportViews.swift */,
-				0335AE67168208396E409199 /* OnboardingView.swift */,
 				0335AE67168208396E409198 /* SharedUI.swift */,
 				117BFB435073C3453DF69B78 /* StacksView.swift */,
 				369B5501D6194542E7442991 /* SyncView.swift */,
@@ -163,6 +165,7 @@
 			isa = PBXGroup;
 			children = (
 				18AB602512B6E65DB564D040 /* Date+DoesTrack.swift */,
+				DB51B1DE1557DEE81C1CFACC /* NumberText.swift */,
 			);
 			path = Extensions;
 			sourceTree = "<group>";
@@ -340,6 +343,8 @@
 				30C41626271090A57FF20E2C /* NotificationResponder.swift in Sources */,
 				1844D6AFA3D25D69C5EAE6FC /* NotificationScheduler.swift in Sources */,
 				DE9B80C3A4C4D4B9F9FD97FF /* NotificationsView.swift in Sources */,
+				05913BF555B0D5763E571274 /* NumberText.swift in Sources */,
+				66F77DB58AF0D03A00020C29 /* OnboardingView.swift in Sources */,
 				69209947A1991EB0DE4ABB29 /* PKModelView.swift in Sources */,
 				BBBF775EF2AE1A5D8BE639A6 /* PKModeling.swift in Sources */,
 				3CA3F7EF295E4EBCA1E1EF68 /* ProfileView.swift in Sources */,
@@ -349,7 +354,6 @@
 				7BC572627650C6621CAD5E25 /* PulseSupportViews.swift in Sources */,
 				B7ED30052CDA99FC0332D3BD /* RootView.swift in Sources */,
 				362003E57F6961A8620A5A85 /* SettingsSupportViews.swift in Sources */,
-				AC092A6C8536038197223779 /* OnboardingView.swift in Sources */,
 				AC092A6C8536038197223778 /* SharedUI.swift in Sources */,
 				108492539B86B2CC54924304 /* StacksView.swift in Sources */,
 				0A8A82FFB90248B0845A0BCC /* SyncView.swift in Sources */,

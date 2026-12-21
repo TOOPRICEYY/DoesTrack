@@ -75,15 +75,19 @@ extension DoseStore {
     func addHydration(_ ounces: Double = DoseStore.hydrationSipOunces, on date: Date = Date()) {
         let day = date.startOfDay
         if let index = hydrationDays.firstIndex(where: { $0.day == day }) {
-            hydrationDays[index].ounces = max(0, hydrationDays[index].ounces + ounces)
+            var entry = hydrationDays[index]
+            let updated = max(0, entry.ounces + ounces)
+            if ounces < 0 { entry.removed = (entry.removed ?? 0) + entry.ounces - updated }
+            entry.ounces = updated
+            hydrationDays[index] = entry
         } else if ounces > 0 {
             hydrationDays.append(HydrationDay(day: day, ounces: ounces))
         }
     }
 
     func resetHydration(on date: Date = Date()) {
-        let day = date.startOfDay
-        hydrationDays.removeAll { $0.day == day }
+        // Kept as a zero entry so the reset also reaches other devices.
+        addHydration(-hydrationOunces(on: date), on: date)
     }
 
     // MARK: Labs
@@ -251,15 +255,19 @@ extension DoseStore {
     /// given date, so an unscheduled dose can re-anchor future doses.
     func hasShiftableRegimenSchedule(medicationID: UUID, on date: Date) -> Bool {
         guard let medication = medication(for: medicationID) else { return false }
-        return medication.schedules.contains { schedule in
-            schedule.isShiftable(on: date.startOfDay)
+        // Shifting ends the current schedules on this day, which would drop
+        // any dose already logged against them from here on.
+        let day = date.startOfDay
+        let hasLaterLog = logs.contains {
+            $0.medicationID == medicationID && $0.scheduleID != nil && $0.scheduledAt >= day
         }
+        return !hasLaterLog && medication.currentSchedules.contains { $0.isShiftable(on: day) }
     }
 
     func regimenShiftPreview(medicationID: UUID, anchoredAt anchor: Date) -> String? {
         guard let medication = medication(for: medicationID) else { return nil }
         let anchorDay = anchor.startOfDay
-        let shiftedSchedules = medication.schedules
+        let shiftedSchedules = medication.currentSchedules
             .filter { $0.isShiftable(on: anchorDay) }
             .map { shiftedRegimenSchedule(from: $0, anchoredAt: anchorDay) }
 
@@ -293,7 +301,14 @@ extension DoseStore {
         let anchorDay = anchor.startOfDay
         var changed = false
 
+        let currentIDs = Set(medication.currentSchedules.map(\.id))
         medication.schedules = medication.schedules.flatMap { schedule -> [DoseSchedule] in
+            guard currentIDs.contains(schedule.id) else {
+                // Already ended; only trim it if the shift starts earlier.
+                var past = schedule
+                if let end = past.endDate, end.startOfDay >= anchorDay { past.endDate = anchorDay.addingDays(-1) }
+                return [past]
+            }
             guard schedule.isShiftable(on: anchorDay) else {
                 return [schedule]
             }
@@ -407,10 +422,16 @@ extension DoseStore {
         "Glute - Left"
     ]
 
+    /// Taken doses with a site. Oral medications are left out because older
+    /// versions saved them with an injection site.
+    var injectionLogs: [DoseLog] {
+        let oralIDs = Set(medications.filter(\.isOral).map(\.id))
+        return logs.filter { $0.status == .taken && $0.site != nil && !oralIDs.contains($0.medicationID) }
+    }
+
     /// Site of the most recent administered dose that recorded one.
     var mostRecentInjectionSite: String? {
-        logs
-            .filter { $0.status == .taken && $0.site != nil }
+        injectionLogs
             .max { ($0.takenAt ?? $0.scheduledAt) < ($1.takenAt ?? $1.scheduledAt) }?
             .site
     }
@@ -423,7 +444,7 @@ extension DoseStore {
         var date = Date().startOfDay
         let end = date.addingDays(30)
 
-        while date <= end {
+        while date < end {
             count += scheduledDoses(on: date).filter { $0.medication.id == medication.id }.count
             date = date.addingDays(1)
         }

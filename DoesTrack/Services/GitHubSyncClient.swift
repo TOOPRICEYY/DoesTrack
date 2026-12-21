@@ -66,13 +66,16 @@ struct GitHubSyncClient {
 
     func pull(settings: GitHubSyncSettings, token: String) async throws -> GitHubRemoteBackup {
         let response = try await fetchContents(settings: settings, token: token)
-        guard response.encoding == "base64", let content = response.content else {
-            throw GitHubSyncError.invalidRemoteContent
-        }
-
-        let cleaned = content.replacingOccurrences(of: "\n", with: "")
-        guard let data = Data(base64Encoded: cleaned) else {
-            throw GitHubSyncError.invalidRemoteContent
+        let data: Data
+        if response.encoding == "none" {
+            // GitHub leaves the content out of this reply for files over 1 MB.
+            data = try await fetchRawContents(settings: settings, token: token)
+        } else {
+            let cleaned = response.content?.replacingOccurrences(of: "\n", with: "") ?? ""
+            guard response.encoding == "base64", let decoded = Data(base64Encoded: cleaned) else {
+                throw GitHubSyncError.invalidRemoteContent
+            }
+            data = decoded
         }
 
         let decoder = JSONDecoder()
@@ -133,6 +136,16 @@ struct GitHubSyncClient {
         return try JSONDecoder().decode(GitHubContentsResponse.self, from: data)
     }
 
+    private func fetchRawContents(settings: GitHubSyncSettings, token: String) async throws -> Data {
+        var request = try makeRequest(settings: settings, token: token, includesRefQuery: true)
+        request.httpMethod = "GET"
+        request.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+
+        let (data, response) = try await session.data(for: request)
+        try validate(response: response, data: data)
+        return data
+    }
+
     private func makeRequest(settings: GitHubSyncSettings, token: String, includesRefQuery: Bool) throws -> URLRequest {
         guard settings.isRepositoryConfigured else {
             throw GitHubSyncError.missingRepositorySettings
@@ -142,13 +155,13 @@ struct GitHubSyncClient {
             throw GitHubSyncError.missingToken
         }
 
-        let encodedPath = settings.filePath
+        // URLComponents percent-encodes the path when the request is built.
+        let filePath = settings.filePath
             .split(separator: "/", omittingEmptySubsequences: true)
-            .map { String($0).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String($0) }
             .joined(separator: "/")
 
         return try makeAuthenticatedRequest(
-            path: "/repos/\(settings.owner)/\(settings.repository)/contents/\(encodedPath)",
+            path: "/repos/\(settings.owner)/\(settings.repository)/contents/\(filePath)",
             queryItems: includesRefQuery ? [URLQueryItem(name: "ref", value: settings.branch)] : [],
             token: token
         )

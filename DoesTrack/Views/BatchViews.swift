@@ -145,10 +145,10 @@ struct BatchEditorView: View {
         _supplier = State(initialValue: batch?.supplier ?? "")
         _label = State(initialValue: batch?.label ?? "")
         _bottleCountText = State(initialValue: batch?.bottleCount.map { String($0) } ?? "")
-        _concentrationText = State(initialValue: batch?.concentrationPerMl.map { $0.formatted(.number.precision(.fractionLength(0...3)).grouping(.never)) } ?? "")
+        _concentrationText = State(initialValue: batch?.concentrationPerMl.map { NumberText.field($0) } ?? "")
         _purchaseDate = State(initialValue: batch?.purchaseDate ?? Date())
-        _totalText = State(initialValue: batch.map { $0.totalQuantity.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) } ?? "")
-        _remainingText = State(initialValue: batch.map { $0.remainingQuantity.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)) } ?? "")
+        _totalText = State(initialValue: batch.map { NumberText.field($0.totalQuantity) } ?? "")
+        _remainingText = State(initialValue: batch.map { NumberText.field($0.remainingQuantity) } ?? "")
         _notes = State(initialValue: batch?.notes ?? "")
         _isFinished = State(initialValue: batch?.isFinished ?? false)
     }
@@ -158,7 +158,8 @@ struct BatchEditorView: View {
     }
 
     private var canSave: Bool {
-        medicationID != nil && Double(totalText) != nil && (remainingText.isEmpty || Double(remainingText) != nil)
+        medicationID != nil && NumberText.parse(totalText) != nil && (remainingText.isEmpty || NumberText.parse(remainingText) != nil) &&
+            (concentrationText.isEmpty || NumberText.parse(concentrationText) != nil)
     }
 
     var body: some View {
@@ -217,8 +218,8 @@ struct BatchEditorView: View {
                             .frame(width: 110)
                             .accessibilityLabel("Remaining quantity")
                     }
-                    if let concentration = Double(concentrationText), concentration > 0,
-                       let remaining = Double(remainingText.isEmpty ? totalText : remainingText) {
+                    if let concentration = NumberText.parse(concentrationText), concentration > 0,
+                       let remaining = NumberText.parse(remainingText.isEmpty ? totalText : remainingText) {
                         LabeledContent("Remaining volume", value: "\((remaining / concentration).formatted(.number.precision(.fractionLength(0...2)))) mL")
                     }
                     Toggle("Finished", isOn: $isFinished)
@@ -264,8 +265,8 @@ struct BatchEditorView: View {
     }
 
     private func save() {
-        guard let medicationID, let total = Double(totalText) else { return }
-        let remaining = Double(remainingText) ?? total
+        guard let medicationID, let total = NumberText.parse(totalText) else { return }
+        let remaining = NumberText.parse(remainingText) ?? total
 
         store.upsertBatch(
             MedicationBatch(
@@ -273,7 +274,7 @@ struct BatchEditorView: View {
                 medicationID: medicationID,
                 supplier: supplier.trimmingCharacters(in: .whitespacesAndNewlines),
                 label: label.trimmingCharacters(in: .whitespacesAndNewlines),
-                concentrationPerMl: Double(concentrationText),
+                concentrationPerMl: NumberText.parse(concentrationText),
                 purchaseDate: purchaseDate,
                 bottleCount: Int(bottleCountText),
                 totalQuantity: total,

@@ -111,7 +111,7 @@ struct ProfileAchievement: Identifiable, Equatable {
         if taken >= 100 { earned.insert("doses-100") }
         if !store.symptomCheckIns.isEmpty { earned.insert("check-in") }
         if !store.labResults.isEmpty { earned.insert("labs") }
-        if store.hydrationGoalOunces > 0, store.hydrationOunces(on: Date()) >= store.hydrationGoalOunces {
+        if store.hydrationGoalOunces > 0, store.hydrationDays.contains(where: { $0.ounces >= store.hydrationGoalOunces }) {
             earned.insert("hydrated")
         }
         return earned
@@ -183,6 +183,7 @@ struct ProfileView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Achievements")
+                    .accessibilityValue("\(unlockedCount) of \(ProfileAchievement.all.count) unlocked")
 
                     SectionHeader(title: "PERSONALIZATION")
 
@@ -500,6 +501,7 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(topic.title)
+        .accessibilityValue([subtitle, trailing].compactMap { $0 }.joined(separator: ", "))
     }
 
     private var healthDataSubtitle: String {

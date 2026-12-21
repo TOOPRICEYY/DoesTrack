@@ -311,7 +311,7 @@ struct MedicationDetailView: View {
                                     }
                                 }
                                 Spacer()
-                                Text("\(log.amount.formatted(.number.precision(.fractionLength(0...2)))) \(medication.unit)")
+                                Text("\(log.amount.formatted(.number.precision(.fractionLength(0...4)))) \(medication.unit)")
                                     .font(.subheadline.bold())
                                     .foregroundStyle(.primary)
                                 Image(systemName: "pencil")

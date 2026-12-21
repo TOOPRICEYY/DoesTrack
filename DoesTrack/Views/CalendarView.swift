@@ -162,7 +162,7 @@ struct CalendarShotsView: View {
 
     private var selectedDayCard: some View {
         let doses = store.scheduledDoses(on: selectedDate)
-        let unscheduledLogs = store.logs(on: selectedDate).filter { $0.scheduleID == nil }
+        let unscheduledLogs = store.looseLogs(on: selectedDate)
         return ModelCard {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
@@ -203,7 +203,7 @@ struct CalendarShotsView: View {
                                         .frame(width: 32)
 
                                     VStack(alignment: .leading, spacing: 5) {
-                                        Text("\(log.amount.formatted(.number.precision(.fractionLength(0...2)))) \(store.medication(for: log.medicationID)?.displayDose.isEmpty == false ? (store.medication(for: log.medicationID)?.unit ?? "") : "") \(store.medication(for: log.medicationID)?.name ?? "Medication")")
+                                        Text("\(log.amount.formatted(.number.precision(.fractionLength(0...4)))) \(store.medication(for: log.medicationID)?.displayDose.isEmpty == false ? (store.medication(for: log.medicationID)?.unit ?? "") : "") \(store.medication(for: log.medicationID)?.name ?? "Medication")")
                                             .font(.title3)
                                             .foregroundStyle(.primary)
                                             .lineLimit(2)
@@ -237,7 +237,7 @@ struct CalendarShotsView: View {
 
     private var upcomingShotsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Upcoming Shots")
+            Text("Upcoming Doses")
                 .font(.largeTitle.bold())
             HStack {
                 LegendDot(color: .red, text: "Overdue")

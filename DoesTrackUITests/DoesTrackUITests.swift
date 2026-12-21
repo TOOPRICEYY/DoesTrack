@@ -205,6 +205,28 @@ final class DoesTrackUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Resume BPC-157"].waitForNonExistence(timeout: 4))
     }
 
+    func testOralDoseHasNoInjectionFields() throws {
+        app.buttons["Add Protocol"].waitAndTap()
+        let nameField = app.textFields["Protocol name"]
+        nameField.waitAndTap()
+        nameField.typeText("Vitamins")
+        let searchField = app.textFields["Search medications..."]
+        searchField.waitAndTap()
+        searchField.typeText("Vitamin D3")
+        app.staticTexts["Vitamin D3"].firstMatch.waitAndTap()
+        for _ in 0..<3 { app.buttons["Next"].waitAndTap() }
+        app.buttons["Save"].waitAndTap()
+
+        app.buttons["Log Vitamin D3"].firstMatch.waitAndTap()
+        XCTAssertTrue(app.staticTexts["Log New Dose"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.textFields["Dose amount"].value as? String, "5000")
+        XCTAssertFalse(app.staticTexts["Injection Site"].exists)
+        XCTAssertFalse(app.staticTexts["Method"].exists)
+        shot("r01-oral-log-sheet")
+        app.buttons["Log Dose"].waitAndTap()
+        XCTAssertTrue(app.staticTexts["Taken"].waitForExistence(timeout: 4))
+    }
+
     private func relaunchShowingOnboarding() {
         app.terminate()
         app.launchArguments = ["-reset-for-ui-testing", "-show-onboarding"]
@@ -308,7 +330,7 @@ final class DoesTrackUITests: XCTestCase {
 
     private func verifyCalendarAndNotifications() {
         app.buttons["Open calendar"].waitAndTap()
-        XCTAssertTrue(app.staticTexts["Upcoming Shots"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["Upcoming Doses"].waitForExistence(timeout: 4))
         app.buttons["Add Dose"].waitAndTap()
         XCTAssertTrue(app.staticTexts["Log New Dose"].waitForExistence(timeout: 4))
         app.buttons["Close log dose"].waitAndTap()

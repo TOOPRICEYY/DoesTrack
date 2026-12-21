@@ -43,6 +43,8 @@ struct MedicationInventory: Codable, Equatable {
     var refillQuantity: Double
     var unitLabel: String
     var nextRefillDate: Date?
+    /// Set when a dose changes the count.
+    var updatedAt: Date? = nil
 
     static let empty = MedicationInventory(
         currentQuantity: 0,
@@ -177,6 +179,16 @@ struct DoseSchedule: Identifiable, Codable, Equatable {
     }
 }
 
+/// Whole days from `start` up to, but not including, `end`.
+struct PausePeriod: Codable, Equatable {
+    var start: Date
+    var end: Date?
+
+    func covers(_ day: Date) -> Bool {
+        start.startOfDay <= day && (end.map { day < $0.startOfDay } ?? true)
+    }
+}
+
 struct Medication: Identifiable, Codable, Equatable {
     var id: UUID
     var protocolName: String?
@@ -191,6 +203,9 @@ struct Medication: Identifiable, Codable, Equatable {
     var schedules: [DoseSchedule]
     var isActive: Bool
     var pausedUntil: Date?
+    /// When the medication was paused, so those days don't count as missed.
+    /// Optional so files saved before this existed still load.
+    var pauses: [PausePeriod]?
     var costPerDose: Double?
     var createdAt: Date
     var updatedAt: Date
@@ -209,6 +224,7 @@ struct Medication: Identifiable, Codable, Equatable {
         schedules: [DoseSchedule] = [DoseSchedule()],
         isActive: Bool = true,
         pausedUntil: Date? = nil,
+        pauses: [PausePeriod]? = nil,
         costPerDose: Double? = nil,
         createdAt: Date = Date(),
         updatedAt: Date = Date()
@@ -226,6 +242,7 @@ struct Medication: Identifiable, Codable, Equatable {
         self.schedules = schedules
         self.isActive = isActive
         self.pausedUntil = pausedUntil
+        self.pauses = pauses
         self.costPerDose = costPerDose
         self.createdAt = createdAt
         self.updatedAt = updatedAt
@@ -235,12 +252,57 @@ struct Medication: Identifiable, Codable, Equatable {
         [dose, unit].filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// Schedules still in use. "Shift future doses" and schedule edits end the
+    /// old schedule and keep it for history.
+    var currentSchedules: [DoseSchedule] {
+        let running = schedules.filter { $0.endDate == nil }
+        return running.isEmpty ? schedules : running
+    }
+
+    mutating func setActive(_ active: Bool, until resumeDate: Date? = nil, at date: Date = Date()) {
+        var periods = pauses ?? []
+        if active, let last = periods.indices.last, periods[last].end == nil {
+            periods[last].end = date
+            if periods[last].start.startOfDay >= date.startOfDay { periods.removeLast() }
+        } else if active, !isActive, updatedAt.startOfDay < date.startOfDay {
+            // Paused by a version that didn't record when. The last edit is
+            // the closest there is.
+            periods.append(PausePeriod(start: updatedAt, end: date))
+        } else if !active, isActive {
+            periods.append(PausePeriod(start: date))
+        }
+        pauses = periods.isEmpty ? nil : periods
+        isActive = active
+        pausedUntil = active ? nil : resumeDate
+    }
+
+    func isPaused(on day: Date) -> Bool {
+        let periods = pauses ?? []
+        if periods.contains(where: { $0.covers(day.startOfDay) }) { return true }
+        // Paused by a version that didn't record when.
+        return !isActive && periods.last?.end != nil || !isActive && periods.isEmpty
+    }
+
+    static let oralRoute = "Oral"
+
+    /// The route is stored in `instructions`.
+    var isOral: Bool {
+        instructions.localizedCaseInsensitiveContains(Self.oralRoute)
+    }
+
+    /// How a dose is recorded unless the person picks something else.
+    var defaultLogMethod: String {
+        if isOral { return Self.oralRoute }
+        return instructions.localizedCaseInsensitiveContains("IM") ? "IM" : "SubQ"
+    }
+
     var stackName: String {
         let trimmed = protocolName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return trimmed.isEmpty ? name : trimmed
     }
 
     var frequencyLabel: String {
+        let schedules = currentSchedules
         guard !schedules.isEmpty else { return "" }
 
         let groupedByTime = Dictionary(grouping: schedules) { schedule in
@@ -324,6 +386,8 @@ struct DoseLog: Identifiable, Codable, Equatable {
     var batchID: UUID?
     /// Constituted volume drawn, when logged via mL.
     var volumeMl: Double?
+    /// Last edit, so sync keeps the newest copy.
+    var updatedAt: Date?
 
     init(
         id: UUID = UUID(),
@@ -340,7 +404,8 @@ struct DoseLog: Identifiable, Codable, Equatable {
         siteReaction: String? = nil,
         skipReason: String? = nil,
         batchID: UUID? = nil,
-        volumeMl: Double? = nil
+        volumeMl: Double? = nil,
+        updatedAt: Date? = nil
     ) {
         self.id = id
         self.medicationID = medicationID
@@ -357,6 +422,7 @@ struct DoseLog: Identifiable, Codable, Equatable {
         self.skipReason = skipReason
         self.batchID = batchID
         self.volumeMl = volumeMl
+        self.updatedAt = updatedAt
     }
 }
 
@@ -876,7 +942,7 @@ struct ProtocolTemplate: Identifiable {
                     name: "NAD+",
                     dose: "100",
                     unit: "mg",
-                    instructions: "Injection",
+                    instructions: "SubQ",
                     colorHex: "#1687F3",
                     schedules: [DoseSchedule(label: "Morning", hour: 8, minute: 30, amount: 1, daysOfWeek: [.monday, .thursday])]
                 ),
@@ -885,7 +951,7 @@ struct ProtocolTemplate: Identifiable {
                     name: "Glutathione",
                     dose: "200",
                     unit: "mg",
-                    instructions: "Injection",
+                    instructions: "SubQ",
                     colorHex: "#34C759",
                     schedules: [DoseSchedule(label: "Afternoon", hour: 14, minute: 0, amount: 1, daysOfWeek: [.tuesday, .friday])]
                 )

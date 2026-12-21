@@ -102,6 +102,9 @@ final class DoseStore: ObservableObject {
     }
 
     @Published var storageError: String?
+    /// Shown once at launch when the data file couldn't be read.
+    @Published var loadFailure: String?
+    private var isSavingBlocked = false
     @Published var notificationAuthorization: UNAuthorizationStatus = .notDetermined
     @Published var notificationPreviewSetting: UNShowPreviewsSetting = .always
     @Published var notificationPreferences = NotificationPreferences() {
@@ -179,8 +182,23 @@ final class DoseStore: ObservableObject {
             syncTombstones = database.syncTombstones
             storageError = nil
         } catch {
-            storageError = "Unable to load DoesTrack data: \(error.localizedDescription)"
+            preserveUnreadableFile(error)
         }
+    }
+
+    /// The next save would replace a file we couldn't read, so set it aside
+    /// first. If that fails, saving stays off for this launch.
+    private func preserveUnreadableFile(_ error: Error) {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let copy = fileURL.deletingPathExtension().appendingPathExtension("unreadable-\(stamp).json")
+        do {
+            try FileManager.default.copyItem(at: fileURL, to: copy)
+            loadFailure = "DoesTrack couldn't read your saved data, so it started empty. The original was kept as \(copy.lastPathComponent)."
+        } catch {
+            isSavingBlocked = true
+            loadFailure = "DoesTrack couldn't read your saved data and couldn't make a copy of it. To protect it, changes won't be saved. Free up some storage and reopen the app."
+        }
+        storageError = "Unable to load DoesTrack data: \(error.localizedDescription)"
     }
 
     /// Coalesces bursts of property mutations (e.g. one dose log touching
@@ -204,6 +222,7 @@ final class DoseStore: ObservableObject {
     }
 
     func persistNow() {
+        guard !isSavingBlocked else { return }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -297,15 +316,13 @@ final class DoseStore: ObservableObject {
 
     func setMedicationActive(_ medication: Medication, isActive: Bool) {
         var updated = medication
-        updated.isActive = isActive
-        updated.pausedUntil = nil
+        updated.setActive(isActive)
         updateMedication(updated)
     }
 
     func pauseMedication(_ medication: Medication, until resumeDate: Date?) {
         var updated = medication
-        updated.isActive = false
-        updated.pausedUntil = resumeDate
+        updated.setActive(false, until: resumeDate)
         updateMedication(updated)
     }
 
@@ -319,9 +336,9 @@ final class DoseStore: ObservableObject {
                 return medication
             }
             var updated = medication
-            updated.isActive = true
-            updated.pausedUntil = nil
-            updated.updatedAt = Date()
+            // updatedAt stays put: every device works this out for itself, and
+            // it must not beat an edit made on another device.
+            updated.setActive(true, at: until)
             return updated
         }
     }
@@ -330,8 +347,7 @@ final class DoseStore: ObservableObject {
         medications = medications.map { medication in
             guard medication.stackName == stackName else { return medication }
             var updated = medication
-            updated.isActive = isActive
-            updated.pausedUntil = nil
+            updated.setActive(isActive)
             updated.updatedAt = Date()
             return updated
         }
@@ -360,10 +376,13 @@ final class DoseStore: ObservableObject {
             let oldIDs = medications.filter { $0.stackName == oldStackName }.map(\.id)
             let newIDs = Set(draftMedications.map(\.id))
             let removedIDs = oldIDs.filter { !newIDs.contains($0) }
-            recordSyncTombstones(recordType: "medication", recordIDs: removedIDs)
-            recordSyncTombstones(recordType: "doseLog", recordIDs: logs.filter { removedIDs.contains($0.medicationID) }.map(\.id))
+            removeMedications(withIDs: Set(removedIDs))
             medications.removeAll { oldIDs.contains($0.id) }
-            logs.removeAll { oldIDs.contains($0.medicationID) && !newIDs.contains($0.medicationID) }
+
+            if oldStackName != stackName, var cycle = cycle(forStack: oldStackName) {
+                cycle.stackName = stackName
+                upsertCycle(cycle)
+            }
         }
 
         let normalized = draftMedications.map { medication in
@@ -386,9 +405,9 @@ final class DoseStore: ObservableObject {
 
     func scheduledDoses(on date: Date) -> [ScheduledDose] {
         medications
-            .filter(\.isActive)
             .flatMap { medication in
-                medication.schedules.compactMap { schedule -> ScheduledDose? in
+                let isPaused = medication.isPaused(on: date)
+                return medication.schedules.compactMap { schedule -> ScheduledDose? in
                     guard schedule.occurs(on: date, calendar: calendar),
                           let scheduledAt = calendar.dateBySettingTime(hour: schedule.hour, minute: schedule.minute, on: date)
                     else {
@@ -396,6 +415,9 @@ final class DoseStore: ObservableObject {
                     }
 
                     let log = logForDose(medicationID: medication.id, scheduleID: schedule.id, scheduledAt: scheduledAt)
+                    // Nothing is due during a pause, but a dose that was
+                    // logged still shows.
+                    if isPaused && log == nil { return nil }
                     return ScheduledDose(
                         id: "\(medication.id.uuidString)-\(schedule.id.uuidString)-\(Int(scheduledAt.timeIntervalSince1970))",
                         medication: medication,
@@ -589,6 +611,7 @@ final class DoseStore: ObservableObject {
 
         let previous = logs[index]
         logs[index] = updated
+        logs[index].updatedAt = Date()
         logs.sort { $0.scheduledAt > $1.scheduledAt }
 
         reconcileBatch(
@@ -629,6 +652,13 @@ final class DoseStore: ObservableObject {
         logs
             .filter { $0.scheduledAt.isSameDay(as: date) }
             .sorted { $0.scheduledAt > $1.scheduledAt }
+    }
+
+    /// Logs for the day that no scheduled dose shows: unscheduled ones, and
+    /// any whose schedule has since been changed.
+    func looseLogs(on date: Date) -> [DoseLog] {
+        let shown = Set(scheduledDoses(on: date).compactMap { $0.log?.id })
+        return logs(on: date).filter { !shown.contains($0.id) }
     }
 
     func medication(for id: UUID) -> Medication? {
@@ -701,6 +731,12 @@ final class DoseStore: ObservableObject {
             if remoteMedication.updatedAt > local.updatedAt || (preferRemote && remoteMedication.updatedAt == local.updatedAt) {
                 medicationByID[remoteMedication.id] = remoteMedication
             }
+            // Stock changes with every dose, so it has its own edit time.
+            if Self.prefersRemote(remoteMedication.inventory.updatedAt, over: local.inventory.updatedAt, preferRemote: preferRemote) {
+                medicationByID[remoteMedication.id]?.inventory = remoteMedication.inventory
+            } else {
+                medicationByID[remoteMedication.id]?.inventory = local.inventory
+            }
         }
 
         var logByID = Dictionary(uniqueKeysWithValues: logs
@@ -712,7 +748,7 @@ final class DoseStore: ObservableObject {
         for remoteLog in backup.logs
         where !Self.isDeleted(recordType: "doseLog", recordID: remoteLog.id, tombstones: tombstones) &&
             !Self.isDeleted(recordType: "medication", recordID: remoteLog.medicationID, tombstones: tombstones) {
-            if preferRemote || logByID[remoteLog.id] == nil {
+            if Self.prefersRemote(remoteLog.updatedAt, over: logByID[remoteLog.id]?.updatedAt, preferRemote: preferRemote) || logByID[remoteLog.id] == nil {
                 logByID[remoteLog.id] = remoteLog
             }
         }
@@ -743,9 +779,20 @@ final class DoseStore: ObservableObject {
         cycles = Self.mergeByID(local: cycles.filter { !Self.isDeleted(recordType: "protocolCycle", recordID: $0.id, tombstones: tombstones) }, remote: backup.cycles.filter { !Self.isDeleted(recordType: "protocolCycle", recordID: $0.id, tombstones: tombstones) }, preferRemote: preferRemote)
         reconPlans = Self.mergeByID(local: reconPlans.filter { !Self.isDeleted(recordType: "reconPlan", recordID: $0.id, tombstones: tombstones) }, remote: backup.reconPlans.filter { !Self.isDeleted(recordType: "reconPlan", recordID: $0.id, tombstones: tombstones) }, preferRemote: preferRemote)
             .sorted { $0.createdAt > $1.createdAt }
-        hydrationDays = mergeHydration(remote: backup.hydrationDays, preferRemote: preferRemote)
+        hydrationDays = mergeHydration(remote: backup.hydrationDays)
         batches = Self.mergeNewest(local: batches.filter { !Self.isDeleted(recordType: "batch", recordID: $0.id, tombstones: tombstones) }, remote: backup.batches.filter { !Self.isDeleted(recordType: "batch", recordID: $0.id, tombstones: tombstones) }, preferRemote: preferRemote)
             .sorted { $0.purchaseDate > $1.purchaseDate }
+        resumeExpiredPauses()
+    }
+
+    /// The newest edit wins. Records without a time predate edit tracking and
+    /// lose to any that have one.
+    private static func prefersRemote(_ remote: Date?, over local: Date?, preferRemote: Bool) -> Bool {
+        let remote = remote ?? .distantPast
+        let local = local ?? .distantPast
+        // Saved dates are whole seconds, so ignore smaller differences.
+        if abs(remote.timeIntervalSince(local)) < 1 { return preferRemote }
+        return remote > local
     }
 
     private static func mergeByID<T: Identifiable>(local: [T], remote: [T], preferRemote: Bool) -> [T] {
@@ -804,14 +851,10 @@ final class DoseStore: ObservableObject {
         tombstones.contains { $0.recordType == recordType && $0.recordID == recordID }
     }
 
-    private func mergeHydration(remote: [HydrationDay], preferRemote: Bool) -> [HydrationDay] {
+    private func mergeHydration(remote: [HydrationDay]) -> [HydrationDay] {
         var byDay = Dictionary(uniqueKeysWithValues: hydrationDays.map { ($0.day, $0) })
         for entry in remote {
-            let existing = byDay[entry.day]?.ounces ?? 0
-            byDay[entry.day] = HydrationDay(
-                day: entry.day,
-                ounces: preferRemote ? entry.ounces : max(existing, entry.ounces)
-            )
+            byDay[entry.day] = byDay[entry.day]?.merged(with: entry) ?? entry
         }
         return byDay.values.sorted { $0.day > $1.day }
     }
@@ -885,8 +928,8 @@ final class DoseStore: ObservableObject {
 
     /// Most recent administered dose at a given injection site.
     func lastUse(ofSite site: String) -> Date? {
-        logs
-            .filter { $0.site == site && $0.status == .taken }
+        injectionLogs
+            .filter { $0.site == site }
             .compactMap { $0.takenAt ?? $0.scheduledAt }
             .max()
     }
@@ -992,6 +1035,8 @@ final class DoseStore: ObservableObject {
     }
 
     private func upsertLog(_ log: DoseLog) {
+        var log = log
+        log.updatedAt = Date()
         if let index = logs.firstIndex(where: { $0.id == log.id }) {
             logs[index] = log
         } else {
@@ -1001,15 +1046,21 @@ final class DoseStore: ObservableObject {
     }
 
     private func logForDose(medicationID: UUID, scheduleID: UUID, scheduledAt: Date) -> DoseLog? {
-        logs.first { log in
+        let nearby = logs.filter { log in
             log.medicationID == medicationID &&
             log.scheduleID == scheduleID &&
-            abs(log.scheduledAt.timeIntervalSince(scheduledAt)) < 60
+            abs(log.scheduledAt.timeIntervalSince(scheduledAt)) < 90_000
         }
+        // A schedule occurs at most once a day, so when the dose time or time
+        // zone has changed since, that day's log is still this dose's log.
+        return nearby.first { abs($0.scheduledAt.timeIntervalSince(scheduledAt)) < 60 }
+            ?? nearby.first { $0.scheduledAt.isSameDay(as: scheduledAt) }
     }
 
     private func reconcileInventory(medicationID: UUID, oldAmount: Double?, newAmount: Double, oldStatus: DoseLogStatus?, newStatus: DoseLogStatus) {
-        guard let index = medications.firstIndex(where: { $0.id == medicationID }) else { return }
+        guard let index = medications.firstIndex(where: { $0.id == medicationID }),
+              medications[index].inventory.isTracked || medications[index].inventory.updatedAt != nil
+        else { return }
 
         let previouslyDeducted = (oldStatus?.deductsInventory ?? false) ? (oldAmount ?? newAmount) : 0
         let nowDeducted = newStatus.deductsInventory ? newAmount : 0
@@ -1018,7 +1069,9 @@ final class DoseStore: ObservableObject {
 
         var medication = medications[index]
         medication.inventory.currentQuantity = max(0, medication.inventory.currentQuantity - delta)
-        medication.updatedAt = Date()
+        // The medication's own updatedAt marks edits to it. Bumping that here
+        // let a logged dose overwrite an edit made on another device.
+        medication.inventory.updatedAt = Date()
         medications[index] = medication
         sortMedications()
     }
@@ -1105,7 +1158,7 @@ final class DoseStore: ObservableObject {
     /// the default batch the same way the full logging sheet does.
     func quickRecord(_ dose: ScheduledDose, status: DoseLogStatus) {
         let batchID = status.deductsInventory ? defaultBatch(for: dose.medication.id)?.id : nil
-        record(dose, status: status, batchID: batchID)
+        record(dose, status: status, method: status == .taken ? dose.medication.defaultLogMethod : nil, batchID: batchID)
     }
 
     func snoozeNotification(_ content: UNNotificationContent) async {

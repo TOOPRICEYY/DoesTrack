@@ -166,7 +166,7 @@ struct NotificationTodayMedicationCard: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(spacing: 16) {
-                Image(systemName: dose.medication.instructions.localizedCaseInsensitiveContains("oral") ? "pills.fill" : "cross.case.fill")
+                Image(systemName: dose.medication.isOral ? "pills.fill" : "cross.case.fill")
                     .font(.title2.weight(.semibold))
                     .foregroundStyle(Color.appBlue)
                     .frame(width: 58, height: 58)
@@ -543,7 +543,7 @@ struct WeeklyCheckInView: View {
     }
 
     private func save() {
-        let weight = Double(weightText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let weight = NumberText.parse(weightText)
         store.recordSymptomCheckIn(
             SymptomCheckIn(
                 ratings: ratings,

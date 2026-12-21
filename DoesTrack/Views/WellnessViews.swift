@@ -420,21 +420,21 @@ private struct LabResultEditorView: View {
                     Button("Save") {
                         save()
                     }
-                    .disabled(marker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || Double(valueText) == nil)
+                    .disabled(marker.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || NumberText.parse(valueText) == nil)
                 }
             }
         }
     }
 
     private func save() {
-        guard let value = Double(valueText) else { return }
+        guard let value = NumberText.parse(valueText) else { return }
         store.addLabResult(
             LabResult(
                 marker: marker.trimmingCharacters(in: .whitespacesAndNewlines),
                 value: value,
                 unit: unit.trimmingCharacters(in: .whitespacesAndNewlines),
-                rangeLow: Double(rangeLowText),
-                rangeHigh: Double(rangeHighText),
+                rangeLow: NumberText.parse(rangeLowText),
+                rangeHigh: NumberText.parse(rangeHighText),
                 sampledAt: sampledAt
             )
         )
@@ -484,12 +484,13 @@ struct CycleEditorView: View {
                     DatePicker("Start date", selection: $startDate, displayedComponents: .date)
                 }
 
-                if let cycle = existingCycle, let phase = cycle.phase(on: Date()) {
+                if let cycle = existingCycle {
                     Section("Current Phase") {
-                        LabeledContent(
-                            phase.isOn ? "On cycle" : "Off cycle",
-                            value: "week \(phase.weekInPhase) of \(phase.phaseLengthWeeks)"
-                        )
+                        if let phase = cycle.phase(on: Date()) {
+                            LabeledContent(phase.isOn ? "On cycle" : "Off cycle", value: phase.weekText)
+                        } else {
+                            LabeledContent("Not started", value: "starts \(cycle.startDate.formatted(date: .abbreviated, time: .omitted))")
+                        }
                     }
 
                     Section {
@@ -554,9 +555,9 @@ struct ReconPlannerView: View {
     @State private var doseMcgText = ""
 
     private var draftPlan: ReconPlan? {
-        guard let vialMg = Double(vialMgText),
-              let waterMl = Double(waterMlText),
-              let doseMcg = Double(doseMcgText),
+        guard let vialMg = NumberText.parse(vialMgText),
+              let waterMl = NumberText.parse(waterMlText),
+              let doseMcg = NumberText.parse(doseMcgText),
               vialMg > 0, waterMl > 0, doseMcg > 0
         else { return nil }
 
@@ -648,7 +649,7 @@ struct ReconPlannerView: View {
                 name = active.name
                 vialMgText = active.vialMg.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
                 waterMlText = active.waterMl.formatted(.number.precision(.fractionLength(0...2)).grouping(.never))
-                doseMcgText = active.doseMcg.formatted(.number.precision(.fractionLength(0...1)).grouping(.never))
+                doseMcgText = NumberText.field(active.doseMcg)
             }
         }
     }
@@ -744,14 +745,14 @@ struct UnitConverterView: View {
     }
 
     private var massResult: String {
-        guard let value = Double(valueText) else { return "—" }
+        guard let value = NumberText.parse(valueText) else { return "—" }
         let converted = value * fromUnit.inMilligrams / toUnit.inMilligrams
         return "\(converted.formatted(.number.precision(.fractionLength(0...4)))) \(toUnit.rawValue)"
     }
 
     private var drawResult: String {
-        guard let concentration = Double(concentrationText), concentration > 0,
-              let dose = Double(doseText), dose > 0
+        guard let concentration = NumberText.parse(concentrationText), concentration > 0,
+              let dose = NumberText.parse(doseText), dose > 0
         else { return "—" }
 
         let milliliters = (dose / 1_000) / concentration

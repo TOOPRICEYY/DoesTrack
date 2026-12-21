@@ -400,7 +400,7 @@ struct ProtocolQuestionDetailView: View {
                         Text(stack.name)
                             .font(.headline)
                         ForEach(stack.medications.prefix(4)) { medication in
-                            Text("\(medication.name): \(medication.schedules.first?.timeLabel ?? "-")")
+                            Text("\(medication.name): \(medication.currentSchedules.first?.timeLabel ?? "-")")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }

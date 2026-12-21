@@ -118,10 +118,21 @@ struct HydrationDay: Identifiable, Codable, Equatable {
     var id: Date { day }
     var day: Date
     var ounces: Double
+    /// Running total taken back off, kept so an undo survives a sync.
+    var removed: Double?
 
-    init(day: Date, ounces: Double) {
+    init(day: Date, ounces: Double, removed: Double? = nil) {
         self.day = day.startOfDay
         self.ounces = ounces
+        self.removed = removed
+    }
+
+    /// Both running totals only ever grow, so the larger of each is the more
+    /// complete one.
+    func merged(with other: HydrationDay) -> HydrationDay {
+        let added = max(ounces + (removed ?? 0), other.ounces + (other.removed ?? 0))
+        let taken = max(removed ?? 0, other.removed ?? 0)
+        return HydrationDay(day: day, ounces: max(0, added - taken), removed: taken > 0 ? taken : nil)
     }
 }
 
@@ -145,7 +156,12 @@ struct ProtocolCycle: Identifiable, Codable, Equatable {
     struct Phase: Equatable {
         var isOn: Bool
         var weekInPhase: Int
-        var phaseLengthWeeks: Int
+        /// Nil when the protocol never cycles off.
+        var phaseLengthWeeks: Int?
+
+        var weekText: String {
+            phaseLengthWeeks.map { "week \(weekInPhase) of \($0)" } ?? "week \(weekInPhase)"
+        }
     }
 
     /// Phase for a date, cycling weeksOn then weeksOff from startDate.
@@ -156,7 +172,7 @@ struct ProtocolCycle: Identifiable, Codable, Equatable {
 
         let week = days / 7
         guard weeksOff > 0 else {
-            return Phase(isOn: true, weekInPhase: week + 1, phaseLengthWeeks: weeksOn)
+            return Phase(isOn: true, weekInPhase: week + 1, phaseLengthWeeks: nil)
         }
 
         let position = week % (weeksOn + weeksOff)
